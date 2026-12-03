@@ -1,8 +1,9 @@
 # surveyservice-gitops
 
 Репозиторій конфігурації застосунку
-[SurveyService](https://github.com/NatalieShostak6/SurveyService), лабораторна
-робота №5 «GitOps: розгортання проєкту через Argo CD».
+[SurveyService](https://github.com/NatalieShostak6/SurveyService), лабораторні
+роботи №5 «GitOps: розгортання проєкту через Argo CD» і №6 «Progressive
+delivery: canary з Argo Rollouts».
 
 Бажаний стан кластера описаний тут, у Git. Argo CD у кластері сам приводить
 кластер до цього стану: ні `helm upgrade --install`, ні `kubectl apply` для
@@ -21,9 +22,10 @@ surveyservice-gitops/
 │   ├── root-app.yaml           кореневий Application — ЄДИНЕ, що застосовується вручну
 │   └── argocd-cm-patch.yaml    опитування Git раз на 30 с замість 2–3 хв
 ├── argocd-apps/
+│   ├── argo-rollouts.yaml      Application контролера Argo Rollouts (Helm-чарт argo-rollouts)
 │   └── surveyservice.yaml      Application застосунку: чарт + values для minikube
 ├── charts/
-│   └── surveyservice/          Helm-чарт з лабораторної №4 (версія 0.2.0)
+│   └── surveyservice/          Helm-чарт з лабораторної №4 (версія 0.3.0: + Rollout)
 └── envs/
     └── minikube/
         └── values.yaml         значення для minikube: тег образів, репліки, …
@@ -35,14 +37,14 @@ surveyservice-gitops/
 kubectl apply (один раз)
         │
         ▼
-Application root ──── стежить за argocd-apps/ ───┐
-                                                  ▼
-                     Application surveyservice ── стежить за charts/surveyservice
-                                                  + envs/minikube/values.yaml
-                                                  │
-                                                  ▼
-                     namespace surveyservice: Deployment, Service, ConfigMap,
-                     Secret, PVC (poll-api, vote-api, frontend, PostgreSQL, Redis)
+Application root  (стежить за argocd-apps/)
+        │
+        ├──▶ Application argo-rollouts   Helm-чарт argo-rollouts 2.43.12 з argo-helm
+        │         └──▶ namespace argo-rollouts: контролер, дашборд; CRD Rollout та ін.
+        │
+        └──▶ Application surveyservice   charts/surveyservice + envs/minikube/values.yaml
+                  └──▶ namespace surveyservice: Rollout (або Deployment), Service,
+                       ConfigMap, Secret, PVC (poll-api, vote-api, frontend, PostgreSQL, Redis)
 ```
 
 - `root` створює всі Application, описані в `argocd-apps/`. Новий файл там —
@@ -121,6 +123,54 @@ argocd app get surveyservice --refresh     # не обов'язково: без 
 Для `argocd app diff` на Windows потрібна утиліта `diff`, вона є в Git:
 `$env:Path += ";C:\Program Files\Git\usr\bin"`.
 
+## Поступовий реліз: canary з Argo Rollouts (лабораторна №6)
+
+Контролер Argo Rollouts встановлює Argo CD з
+[`argocd-apps/argo-rollouts.yaml`](argocd-apps/argo-rollouts.yaml), як і
+застосунок. `rollout.enabled: true` в `envs/minikube/values.yaml` замінює
+Deployment poll-api, vote-api і frontend на `Rollout` (по 4 репліки).
+Argo CD спершу створює Rollout, і лише коли вони `Healthy`, видаляє старі
+Deployment (`PruneLast=true`): застосунок не лишається без подів.
+
+Кроки canary — у [`charts/surveyservice/values.yaml`](charts/surveyservice/values.yaml)
+(розділ `rollout`):
+
+```
+новий тег у Git ──▶ 25 % (1 под з 4) ──▶ пауза без строку ──promote──▶ 50 % ──30 с──▶ 75 % ──30 с──▶ 100 %
+                                              │
+                                              └──abort──▶ канарку прибрано, 4 поди stable; Synced / Degraded
+```
+
+Чому canary, а не blue-green: сервіси без стану, а схема бази спільна для
+сусідніх версій, тож дві версії можуть працювати одночасно. Нову версію
+спершу отримує чверть запитів, а не всі одразу. Додатково потрібен лише
+один под на кожен сервіс, а не повний другий комплект подів, як у
+blue-green. Системи керування трафіком немає, тож частку задає кількість
+подів: Service вибирає поди обох версій.
+
+| Пункт | Що зробити | Що видно |
+|---|---|---|
+| 2. Rollout | `rollout.enabled: true`, commit, push | `kubectl get rollouts -n surveyservice`: 3 Rollout по 4 поди; Deployment лишилися лише в PostgreSQL і Redis |
+| 4. Реліз | `image.tag` → нова версія, commit, push | Rollout на паузі на кроці 25 %, застосунок `Synced` / `Suspended`; цикл запитів у кластері — відповіді обох версій |
+| 4. promote | `kubectl argo rollouts promote <rollout> -n surveyservice` | 50 % → 75 % → 100 % з паузами по 30 с |
+| 5. abort | новий реліз, на паузі `kubectl argo rollouts abort <rollout> -n surveyservice` | канарку прибрано, 4 поди stable; `Synced` / `Degraded` |
+| 5. Відкат | `git revert HEAD`, push | Rollout знову `Healthy` без нових подів: шаблон у Git збігся зі stable |
+
+`Synced` / `Degraded` після `abort`: `promote` і `abort` змінюють лише
+`status` Rollout, а не `spec`. Spec у кластері, як і раніше, збігається з
+Git (нова версія), тому `Synced`. Але контролер скасував перехід на цю
+версію, і бажаний стан недосяжний, тому `Degraded`. Синхронізація тут не
+допоможе, бо відмінностей від Git немає: завершити відкат можна лише
+комітом (`git revert`), після якого Git знову описує stable-версію.
+
+Плагін `kubectl argo rollouts` (v1.10.2, як і контролер) на Windows —
+бінарник `kubectl-argo-rollouts-windows-amd64` з
+[релізу на GitHub](https://github.com/argoproj/argo-rollouts/releases/tag/v1.10.2),
+перейменований на `kubectl-argo-rollouts.exe` і покладений у каталог з PATH.
+Дашборд Rollouts:
+`kubectl port-forward svc/argo-rollouts-dashboard -n argo-rollouts 3100:3100`,
+http://localhost:3100/rollouts, namespace `surveyservice`.
+
 ## Секрети
 
 Паролів і токенів у цьому репозиторії немає. Пароль PostgreSQL і сіль для
@@ -147,8 +197,10 @@ Argo CD рендерить чарт через `helm template`, де `lookup` н
 ## Прибрати все
 
 ```powershell
-kubectl delete application root -n argocd     # каскадно: surveyservice і весь namespace застосунку
-kubectl delete namespace surveyservice
+kubectl delete application root -n argocd     # каскадно: surveyservice, argo-rollouts і їхні об'єкти
+kubectl delete namespace surveyservice argo-rollouts
+# CRD Argo Rollouts чарт позначає helm.sh/resource-policy: keep, і Argo CD їх не видаляє
+kubectl delete crd rollouts.argoproj.io analysisruns.argoproj.io analysistemplates.argoproj.io clusteranalysistemplates.argoproj.io experiments.argoproj.io
 kubectl delete -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.4/manifests/install.yaml
 kubectl delete namespace argocd
 ```
