@@ -13,9 +13,10 @@ metadata:
   name: root
   namespace: argocd
   # Видалення кореневого Application каскадно видаляє дочірні Application,
-  # а ті — свої об'єкти в кластері
+  # а ті — свої об'єкти в кластері. «/foreground» — типова поведінка Argo CD,
+  # записана іменем зі шляхом (без попередження Kubernetes 1.37)
   finalizers:
-    - resources-finalizer.argocd.argoproj.io
+    - resources-finalizer.argocd.argoproj.io/foreground
 spec:
   project: default
 

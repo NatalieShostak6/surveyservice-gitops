@@ -10,9 +10,11 @@ kind: Application
 metadata:
   name: surveyservice
   namespace: argocd
-  # Видалення Application видаляє й усі створені ним об'єкти в кластері
+  # Видалення Application видаляє й усі створені ним об'єкти в кластері.
+  # Варіант із «/foreground» — та сама типова поведінка Argo CD, але ім'я
+  # зі шляхом: Kubernetes 1.37 не виводить попередження про ім'я фіналізатора
   finalizers:
-    - resources-finalizer.argocd.argoproj.io
+    - resources-finalizer.argocd.argoproj.io/foreground
 spec:
   project: default
 
@@ -40,7 +42,7 @@ spec:
       prune: true
       # false: ручну зміну в кластері (kubectl scale/edit) Argo CD лише
       # показує як OutOfSync. true: одразу повертає значення з Git.
-      selfHeal: true
+      selfHeal: false
     syncOptions:
       # Namespace surveyservice створює сам Argo CD
       - CreateNamespace=true

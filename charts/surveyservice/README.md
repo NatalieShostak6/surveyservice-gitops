@@ -1,47 +1,49 @@
 # Helm-чарт `surveyservice`
 
-Лабораторна робота №4. Чарт розгортає той самий застосунок, що й маніфести
-`k8s/` з лабораторної №3: poll-api, vote-api, frontend (nginx), PostgreSQL і
-Redis, з тими самими Service, Deployment, ConfigMap, Secret, PVC та Ingress.
+Чарт створено в лабораторній №4 (репозиторій SurveyService,
+`charts/surveyservice`) і перенесено сюди в лабораторній №5. Він розгортає
+poll-api, vote-api, frontend (nginx), PostgreSQL і Redis.
 
-## Встановлення
+## Розгортання
 
-Чарт ставиться на чистий кластер однією командою: образи беруться з
-публічного ghcr.io, namespace створює сам Helm.
+Вручну чарт не встановлюється: його рендерить і застосовує Argo CD за
+описом в [`argocd-apps/surveyservice.yaml`](../../argocd-apps/surveyservice.yaml),
+зі значеннями з [`envs/minikube/values.yaml`](../../envs/minikube/values.yaml).
+Як розгорнути все з нуля — у [README репозиторію](../../README.md).
 
-```powershell
-# dev (типові значення)
-helm install survey ./charts/surveyservice -n surveyservice --create-namespace `
-  -f ./charts/surveyservice/values-dev.yaml
-
-# prod
-helm install survey ./charts/surveyservice -n surveyservice --create-namespace `
-  -f ./charts/surveyservice/values-prod.yaml
-```
-
-Для prod потрібне доповнення Ingress: `minikube addons enable ingress`.
-Власні паролі замість згенерованих:
-`--set secrets.postgresPassword=$env:PG_PASSWORD --set secrets.voteSalt=$env:VOTE_SALT`.
-
-Інші команди:
+Перевірити чарт локально, без кластера:
 
 ```powershell
-helm lint ./charts/surveyservice --strict                     # перевірка
-helm template survey ./charts/surveyservice -f ./charts/surveyservice/values-prod.yaml   # рендер без кластера
-helm upgrade survey ./charts/surveyservice -n surveyservice -f ./charts/surveyservice/values-prod.yaml
-helm history survey -n surveyservice
-helm rollback survey 1 -n surveyservice
-helm test survey -n surveyservice --logs
-helm uninstall survey -n surveyservice
+helm lint charts/surveyservice --strict -f envs/minikube/values.yaml
+helm template surveyservice charts/surveyservice -f envs/minikube/values.yaml
 ```
 
-Як відкрити застосунок після встановлення, Helm виводить сам (`templates/NOTES.txt`).
+Значення зливаються так само, як у `helm install -f`: спершу `values.yaml`
+чарта, поверх нього — `envs/minikube/values.yaml` (поключово; списки
+замінюються повністю).
+
+## Що змінилося під Argo CD (версія 0.2.0)
+
+- **`progressDeadlineSeconds`** — новий параметр для Deployment сервісів
+  застосунку. Argo CD вважає Deployment `Degraded`, коли rollout перевищив
+  цей строк. Для minikube — 90 с замість типових 600.
+- **`image.tag`** за замовчуванням порожній (тобто `appVersion`): тег задає
+  файл значень середовища.
+- **Secret.** Argo CD рендерить чарт через `helm template`, `lookup` там
+  нічого не знаходить, і пароль генерується при кожному рендері. Тому
+  Application ігнорує поле `data` цього Secret (`ignoreDifferences`),
+  а значення лишаються ті, що згенеровано при першому створенні.
+- **Хук `pre-upgrade`** Argo CD перетворює на `PreSync`, який виконується
+  перед кожною синхронізацією, зокрема першою, коли бази ще немає. Для
+  minikube він вимкнений (`hooks.dbMigrate.enabled: false`); схему порожньої
+  бази створює образ postgres.
+- **Под `helm.sh/hook: test`** Argo CD не створює: хуків `test` у нього немає.
 
 ## `version` і `appVersion`
 
 | Поле | Значення | Що означає в цьому проєкті |
 |---|---|---|
-| `version` | `0.1.0` | Версія **чарта**: шаблонів, `values.yaml`, хуків. Підвищується за SemVer щоразу, коли змінюється чарт, навіть якщо застосунок той самий. Видно в імені пакета `surveyservice-0.1.0.tgz`, у мітці `helm.sh/chart` і в колонці `CHART` команди `helm list`. |
+| `version` | `0.2.0` | Версія **чарта**: шаблонів, `values.yaml`, хуків. Підвищується за SemVer щоразу, коли змінюється чарт, навіть якщо застосунок той самий (0.1.0 → 0.2.0 при перенесенні під Argo CD). Видно в імені пакета `surveyservice-0.2.0.tgz`, у мітці `helm.sh/chart` і в колонці `CHART` команди `helm list`. |
 | `appVersion` | `1.0.0` | Версія **застосунку** SurveyService, яку чарт розгортає за замовчуванням: git-тег `v1.0.0` і тег образів `1.0.0` у ghcr.io (їх публікує CI з лабораторної №2). Підставляється, якщо `image.tag` порожній; видно в колонці `APP VERSION` і в мітці `app.kubernetes.io/version`. |
 
 Поля незалежні. Виправили шаблон, а застосунок не змінився: лише
@@ -49,79 +51,29 @@ helm uninstall survey -n surveyservice
 `1.1.0`, а `version` теж зростає, бо змінився `Chart.yaml`, а пакет із
 тією самою версією вдруге не публікують.
 
-`appVersion` — довідкове поле. Dev-середовище запускає образи `build-9`,
-але `helm list` показує `APP VERSION 1.0.0`, бо це поле чарта, а не
-фактичний тег. Фактичний тег видно в `helm get values` і в образах подів.
-
-## Середовища
-
-`values.yaml` — типові значення, вони ж dev. `values-dev.yaml` явно фіксує
-dev-параметри, `values-prod.yaml` перевизначає їх для production.
-
-| Параметр | dev | prod |
-|---|---|---|
-| Тег образів | `build-9` (збірка з `main`) | `1.0.0` (git-тег `v1.0.0`) |
-| Репліки poll-api / vote-api / frontend | 1 / 1 / 1 | 3 / 3 / 3 |
-| Ресурси API (requests → limits) | 50m, 64Mi → 300m, 256Mi | 100m, 128Mi → 500m, 384Mi |
-| Ресурси PostgreSQL | 100m, 128Mi → 500m, 512Mi | 250m, 256Mi → 1, 1Gi |
-| Ingress | вимкнено | `surveyservice.local` |
-| Кеш результатів | 5 с | 15 с |
-
-Порівняти середовища без кластера:
-
-```powershell
-helm template survey ./charts/surveyservice -f ./charts/surveyservice/values-dev.yaml  --output-dir out/lab4/dev
-helm template survey ./charts/surveyservice -f ./charts/surveyservice/values-prod.yaml --output-dir out/lab4/prod
-git --no-pager diff --no-index --stat out/lab4/dev out/lab4/prod
-```
-
-У різниці є й Secret: без кластера `lookup` нічого не знаходить, тому
-пароль генерується при кожному рендері заново.
-
-## Пріоритет значень
-
-Від найнижчого до найвищого:
-
-1. `values.yaml` самого чарта;
-2. файли `-f` / `--values` у порядку, в якому їх вказано: кожен наступний
-   перекриває попередній;
-3. `--set`, `--set-string`, `--set-json`, `--set-file`: найвищий пріоритет.
-
-Словники зливаються поключово, тому `-f values-prod.yaml` змінює лише
-вказані в ньому ключі, а решта лишається з `values.yaml`. Списки не
-зливаються, а замінюються повністю.
-
-Якщо в `helm upgrade` передано хоча б один `-f` або `--set`, значення
-попередньої ревізії **не** переносяться: Helm обчислює їх заново з
-`values.yaml` і поточних `-f`/`--set`. Тому тег, заданий через `--set` в
-одній ревізії, у наступній зникає, якщо його не передати знову. Зберегти
-їх можна через `--reuse-values`. Якщо ж не передати жодних значень, Helm
-сам бере значення попередньої ревізії.
-
-```powershell
-# replicas: 1 — values.yaml; 3 — values-prod.yaml; 5 — --set перекриває файл
-helm template survey ./charts/surveyservice -s templates/poll-api-deployment.yaml `
-  -f ./charts/surveyservice/values-prod.yaml --set pollApi.replicaCount=5 | Select-String "replicas:|image:"
-```
+`appVersion` — довідкове поле. Фактичний тег образів задає `image.tag`
+в `envs/minikube/values.yaml`, а мітка `app.kubernetes.io/version` лишається
+`1.0.0`, бо це поле чарта. Фактичний тег видно в образах подів.
 
 ## Параметри
 
-| Параметр | Опис | Типове значення (dev) |
+| Параметр | Опис | Типове значення (`values.yaml`) |
 |---|---|---|
 | `nameOverride` | Замінює ім'я чарта в іменах і мітках | `""` |
 | `fullnameOverride` | Замінює повне ім'я `<реліз>-surveyservice` | `""` |
 | `image.registry` | Реєстр образів poll-api, vote-api, frontend; порожньо — локальні образи | `ghcr.io/natalieshostak6` |
-| `image.tag` | Тег, спільний для трьох сервісів; порожньо — `appVersion` | `build-9` |
+| `image.tag` | Тег, спільний для трьох сервісів; порожньо — `appVersion` | `""` (minikube: `1.0.0`) |
 | `image.pullPolicy` | Політика завантаження образів застосунку | `IfNotPresent` |
-| `pollApi.replicaCount` | Кількість реплік poll-api | `1` |
+| `progressDeadlineSeconds` | Строк rollout без прогресу для poll-api, vote-api, frontend; після нього Deployment `Degraded` | `600` (minikube: `90`) |
+| `pollApi.replicaCount` | Кількість реплік poll-api | `1` (minikube: `2`) |
 | `pollApi.image.repository` | Репозиторій образу poll-api | `surveyservice-poll-api` |
 | `pollApi.service.port` | Порт Service poll-api (ClusterIP) | `3001` |
 | `pollApi.resources` | requests / limits poll-api | 50m, 64Mi / 300m, 256Mi |
-| `voteApi.replicaCount` | Кількість реплік vote-api | `1` |
+| `voteApi.replicaCount` | Кількість реплік vote-api | `1` (minikube: `2`) |
 | `voteApi.image.repository` | Репозиторій образу vote-api | `surveyservice-vote-api` |
 | `voteApi.service.port` | Порт Service vote-api (ClusterIP) | `3002` |
 | `voteApi.resources` | requests / limits vote-api | 50m, 64Mi / 300m, 256Mi |
-| `frontend.replicaCount` | Кількість реплік frontend | `1` |
+| `frontend.replicaCount` | Кількість реплік frontend | `1` (minikube: `2`) |
 | `frontend.image.repository` | Репозиторій образу frontend | `surveyservice-frontend` |
 | `frontend.service.type` | Тип Service frontend | `NodePort` |
 | `frontend.service.port` | Порт Service frontend | `80` |
@@ -150,39 +102,21 @@ helm template survey ./charts/surveyservice -s templates/poll-api-deployment.yam
 | `ingress.className` | IngressClass | `nginx` |
 | `ingress.host` | Доменне ім'я | `surveyservice.local` |
 | `ingress.annotations` | Додаткові анотації Ingress | `{}` |
-| `hooks.dbMigrate.enabled` | Хук pre-upgrade з міграцією схеми | `true` |
+| `hooks.dbMigrate.enabled` | Хук pre-upgrade з міграцією схеми | `true` (minikube: `false`) |
 | `tests.image.repository` / `.tag` | Образ для `helm test` | `busybox` / `1.37` |
 
 Пароль PostgreSQL застосовується лише при першій ініціалізації тому: змінити
 його оновленням релізу не можна, база збереже старий.
 
-## Хук і тест (пункт 9b)
-
-- `templates/hooks/db-migrate-job.yaml` — Job з анотацією
-  `helm.sh/hook: pre-upgrade`. Перед кожним `helm upgrade` застосовує
-  схему БД (скрипт ідемпотентний) і записує номер ревізії в таблицю
-  `schema_migrations`. Якщо Job падає, оновлення зупиняється. Після успіху
-  Job видаляється (`hook-delete-policy: hook-succeeded`).
-- `templates/tests/test-app.yaml` — под `helm.sh/hook: test`. Проходить
-  шлях браузера: frontend → poll-api / vote-api → PostgreSQL і Redis.
-  Після тесту под лишається, щоб `helm test --logs` міг прочитати журнал.
-  `helm uninstall` хук-об'єкти не видаляє, тому под прибирають окремо:
-  `kubectl delete pod -n surveyservice -l app.kubernetes.io/component=test`.
-
-```powershell
-kubectl exec -n surveyservice deploy/survey-surveyservice-postgres -- `
-  psql -U survey -d surveydb -c "SELECT * FROM schema_migrations"
-```
-
 ## Відмінності від маніфестів лабораторної №3
 
 | | Лабораторна №3 (`k8s/`) | Чарт |
 |---|---|---|
-| Namespace | Об'єкт у `00-namespace.yaml` | Не входить до чарта: `-n ... --create-namespace` (рекомендація Helm) |
-| Імена об'єктів | Фіксовані: `poll-api`, `postgres` | З імені релізу: `survey-surveyservice-poll-api` |
+| Namespace | Об'єкт у `00-namespace.yaml` | Не входить до чарта: створює Argo CD (`CreateNamespace=true`) |
+| Імена об'єктів | Фіксовані: `poll-api`, `postgres` | З імені релізу: `surveyservice-poll-api` |
 | Мітки | `app.kubernetes.io/name: poll-api` | Спільний набір з `_helpers.tpl` + `instance`, `component`, `helm.sh/chart` |
 | Образи | Локальні, `minikube image load` | ghcr.io: на чистому кластері нічого підвантажувати не треба |
-| Репліки API | 2 | dev 1, prod 3 |
+| Репліки API | 2 | `replicaCount` у values (minikube: 2) |
 | NodePort | Фіксований `30080` | Призначає Kubernetes: інакше другий реліз у кластері не встановиться |
 | Secret | Навчальні паролі у файлі | Значення з `values`, порожні — генеруються |
 | nginx.conf | Вбудований в образ frontend | Ключ у ConfigMap релізу: upstream з іменами Service релізу |
@@ -193,31 +127,18 @@ kubectl exec -n surveyservice deploy/survey-surveyservice-postgres -- `
 ```
 charts/surveyservice/
 ├── Chart.yaml                     метадані: name, version, appVersion
-├── values.yaml                    типові значення (dev)
-├── values-dev.yaml                середовище розробки
-├── values-prod.yaml               production
+├── values.yaml                    типові значення
 ├── files/
-│   ├── 01-schema.sql              копія db/init/01-schema.sql (scripts/sync-schema-configmap.sh)
+│   ├── 01-schema.sql              копія db/init/01-schema.sql з репозиторію SurveyService
 │   └── nginx.conf                 конфіг nginx; проходить через tpl
 └── templates/
     ├── _helpers.tpl               імена, мітки, образи, значення Secret
-    ├── NOTES.txt                  підказка після встановлення
-    ├── configmap.yaml             ← k8s/01-configmap.yaml
-    ├── secret.yaml                ← k8s/02-secret.yaml
-    ├── postgres-init-configmap.yaml ← k8s/03-…
-    ├── postgres-pvc.yaml          ← k8s/04-…  (postgres.persistence.enabled)
-    ├── redis-pvc.yaml             ← k8s/05-…  (redis.persistence.enabled)
-    ├── postgres-service.yaml      ← k8s/10-…
-    ├── redis-service.yaml         ← k8s/11-…
-    ├── poll-api-service.yaml      ← k8s/12-…
-    ├── vote-api-service.yaml      ← k8s/13-…
-    ├── frontend-service.yaml      ← k8s/14-…
-    ├── postgres-deployment.yaml   ← k8s/20-…
-    ├── redis-deployment.yaml      ← k8s/21-…
-    ├── poll-api-deployment.yaml   ← k8s/22-…
-    ├── vote-api-deployment.yaml   ← k8s/23-…
-    ├── frontend-deployment.yaml   ← k8s/24-…
-    ├── ingress.yaml               ← k8s/30-…  (ingress.enabled)
-    ├── hooks/db-migrate-job.yaml  хук pre-upgrade
-    └── tests/test-app.yaml        тест релізу
+    ├── NOTES.txt                  підказка після helm install (Argo CD її не показує)
+    ├── configmap.yaml, secret.yaml, postgres-init-configmap.yaml
+    ├── postgres-pvc.yaml, redis-pvc.yaml
+    ├── *-service.yaml             Service для п'яти компонентів
+    ├── *-deployment.yaml          Deployment для п'яти компонентів
+    ├── ingress.yaml               (ingress.enabled)
+    ├── hooks/db-migrate-job.yaml  хук pre-upgrade (hooks.dbMigrate.enabled)
+    └── tests/test-app.yaml        тест для helm test
 ```
