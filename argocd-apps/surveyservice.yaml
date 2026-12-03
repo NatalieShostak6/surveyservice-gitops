@@ -42,7 +42,7 @@ spec:
       prune: true
       # false: ручну зміну в кластері (kubectl scale/edit) Argo CD лише
       # показує як OutOfSync. true: одразу повертає значення з Git.
-      selfHeal: false
+      selfHeal: true
     syncOptions:
       # Namespace surveyservice створює сам Argo CD
       - CreateNamespace=true
