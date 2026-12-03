@@ -1,0 +1,49 @@
+{{- /*
+Лабораторна №6: Rollout (Argo Rollouts) замість Deployment.
+
+Якщо rollout.enabled, poll-api, vote-api і frontend розгортаються
+об'єктами Rollout, а їхні *-deployment.yaml не рендерять нічого.
+PostgreSQL і Redis лишаються Deployment: одна репліка з томом
+ReadWriteOnce, поступово оновлювати там нічого.
+
+Rollout — це той самий Deployment (replicas, selector, template), лише з
+іншою стратегією оновлення: шаблон пода спільний (_*-pod.tpl). Кроки
+canary задаються у values (rollout.canary.steps).
+
+Системи керування трафіком (Ingress, service mesh) немає, тому частку
+трафіку на нову версію задає кількість подів: Service вибирає поди обох
+версій за однаковими мітками, і setWeight: 25 при 4 репліках — це
+1 новий под і 3 старі.
+
+Потрібен контролер Argo Rollouts у кластері (argocd-apps/argo-rollouts.yaml):
+без нього CRD Rollout немає, і Argo CD не зможе створити ці об'єкти.
+*/ -}}
+{{- if .Values.rollout.enabled }}
+{{- $pods := dict "poll-api" "surveyservice.pollApi.podTemplate" "vote-api" "surveyservice.voteApi.podTemplate" "frontend" "surveyservice.frontend.podTemplate" }}
+{{- range $component, $podTemplate := $pods }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" $ "component" $component) }}
+  labels:
+    {{- include "surveyservice.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  replicas: {{ $.Values.rollout.replicas | int }}
+  {{- /* Як і в Deployment: rollout без прогресу довше за цей строк — Degraded. На паузі строк не рахується */}}
+  progressDeadlineSeconds: {{ $.Values.progressDeadlineSeconds | int }}
+  selector:
+    matchLabels:
+      {{- include "surveyservice.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  template:
+    {{- include $podTemplate $ | nindent 4 }}
+  strategy:
+    canary:
+      maxSurge: {{ $.Values.rollout.canary.maxSurge | toJson }}
+      maxUnavailable: {{ $.Values.rollout.canary.maxUnavailable | toJson }}
+      steps:
+        {{- toYaml $.Values.rollout.canary.steps | nindent 8 }}
+{{- end }}
+{{- end }}

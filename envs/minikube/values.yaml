@@ -15,7 +15,14 @@
 image:
   tag: "1.0.0"
 
-# ── Кількість реплік ──────────────────────────────────────────────────────────
+# ── Поступовий реліз (Argo Rollouts) ──────────────────────────────────────────
+# true — poll-api, vote-api і frontend розгортаються об'єктами Rollout зі
+# стратегією canary, по 4 репліки; false — звичайні Deployment (нижче).
+# Кроки canary: charts/surveyservice/values.yaml, розділ rollout.
+rollout:
+  enabled: false
+
+# ── Кількість реплік (для Deployment, тобто поки rollout.enabled: false) ─────
 pollApi:
   replicaCount: 2
 

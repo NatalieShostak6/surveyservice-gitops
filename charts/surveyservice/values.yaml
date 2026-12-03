@@ -28,8 +28,41 @@ image:
 # прогресу (напр. под не може завантажити образ), перш ніж Kubernetes
 # позначить його невдалим: умова Progressing=False, ProgressDeadlineExceeded.
 # Саме за цією умовою Argo CD вважає Deployment, а з ним і застосунок,
-# Degraded. 600 — типове значення Kubernetes.
+# Degraded. 600 — типове значення Kubernetes. Діє і для Rollout (нижче).
 progressDeadlineSeconds: 600
+
+# ── Поступовий реліз: Argo Rollouts, стратегія canary (лабораторна №6) ───────
+# enabled: true — poll-api, vote-api і frontend розгортаються об'єктами
+# Rollout замість Deployment (templates/rollout.yaml). Потрібен контролер
+# Argo Rollouts у кластері. false — звичайні Deployment з rolling update.
+rollout:
+  enabled: false
+  # Репліки кожного з трьох сервісів, поки ними керує Rollout (замість
+  # pollApi/voteApi/frontend.replicaCount). Частку нової версії задає
+  # кількість подів, тому з 4 реплік кроки 25/50/75 % — рівно 1, 2 і 3
+  # нові поди з 4. З 2 реплік крок 25 % вийшов би одразу 50 %.
+  replicas: 4
+  canary:
+    # Як maxUnavailable: 0 у Deployment: на кожному кроці спершу стартує
+    # новий под, і лише після його готовності вимикається старий
+    maxSurge: 1
+    maxUnavailable: 0
+    # Кроки виконуються по черзі при кожній зміні шаблону пода (новий тег
+    # образу, зміна ConfigMap). Перше створення Rollout кроків не має:
+    # одразу 100 %.
+    steps:
+      # 1 новий под з 4 — нову версію отримує чверть запитів
+      - setWeight: 25
+      # Ручна пауза без строку: реліз стоїть, поки людина не перевірить
+      # канарку й не виконає promote (або abort, щоб скасувати)
+      - pause: {}
+      # Далі — автоматично, з паузами-таймерами між кроками: поки йде
+      # таймер, реліз ще можна зупинити abort
+      - setWeight: 50
+      - pause: {duration: 30s}
+      - setWeight: 75
+      - pause: {duration: 30s}
+      # Після останнього кроку — 100 %: нова версія стає stable
 
 # ── poll-api: керування опитуваннями ─────────────────────────────────────────
 pollApi:

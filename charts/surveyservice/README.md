@@ -22,6 +22,31 @@ helm template surveyservice charts/surveyservice -f envs/minikube/values.yaml
 чарта, поверх нього — `envs/minikube/values.yaml` (поключово; списки
 замінюються повністю).
 
+## Поступовий реліз: Argo Rollouts (версія 0.3.0, лабораторна №6)
+
+`rollout.enabled: true` замінює Deployment сервісів poll-api, vote-api і
+frontend на об'єкти `Rollout` (`templates/rollout.yaml`) зі стратегією
+canary. PostgreSQL і Redis лишаються Deployment.
+
+- **Под той самий.** Шаблони подів винесено в `_poll-api-pod.tpl`,
+  `_vote-api-pod.tpl`, `_frontend-pod.tpl`; їх підключають і Deployment,
+  і Rollout. З `rollout.enabled: false` чарт рендерить рівно те саме, що
+  версія 0.2.0.
+- **Репліки.** Поки сервісами керує Rollout, їх по `rollout.replicas` (4):
+  без системи керування трафіком частку нової версії задає кількість
+  подів, і кроки 25/50/75 % — це 1, 2 і 3 нові поди з 4.
+- **Кроки** — `rollout.canary.steps`: 25 % → ручна пауза (`promote`) →
+  50 % → 30 с → 75 % → 30 с → 100 %. Кроки виконуються лише при зміні
+  шаблону пода (тег образу, ConfigMap); перше створення Rollout — одразу
+  100 %.
+- **Контролер** Argo Rollouts встановлює Argo CD з
+  [`argocd-apps/argo-rollouts.yaml`](../../argocd-apps/argo-rollouts.yaml).
+  Без нього CRD `Rollout` у кластері немає.
+
+```powershell
+helm template surveyservice charts/surveyservice -f envs/minikube/values.yaml --set rollout.enabled=true | Select-String "^kind:"
+```
+
 ## Що змінилося під Argo CD (версія 0.2.0)
 
 - **`progressDeadlineSeconds`** — новий параметр для Deployment сервісів
@@ -43,7 +68,7 @@ helm template surveyservice charts/surveyservice -f envs/minikube/values.yaml
 
 | Поле | Значення | Що означає в цьому проєкті |
 |---|---|---|
-| `version` | `0.2.0` | Версія **чарта**: шаблонів, `values.yaml`, хуків. Підвищується за SemVer щоразу, коли змінюється чарт, навіть якщо застосунок той самий (0.1.0 → 0.2.0 при перенесенні під Argo CD). Видно в імені пакета `surveyservice-0.2.0.tgz`, у мітці `helm.sh/chart` і в колонці `CHART` команди `helm list`. |
+| `version` | `0.3.0` | Версія **чарта**: шаблонів, `values.yaml`, хуків. Підвищується за SemVer щоразу, коли змінюється чарт, навіть якщо застосунок той самий (0.1.0 → 0.2.0 при перенесенні під Argo CD, 0.2.0 → 0.3.0 з шаблоном Rollout). Видно в імені пакета `surveyservice-0.3.0.tgz`, у мітці `helm.sh/chart` і в колонці `CHART` команди `helm list`. |
 | `appVersion` | `1.0.0` | Версія **застосунку** SurveyService, яку чарт розгортає за замовчуванням: git-тег `v1.0.0` і тег образів `1.0.0` у ghcr.io (їх публікує CI з лабораторної №2). Підставляється, якщо `image.tag` порожній; видно в колонці `APP VERSION` і в мітці `app.kubernetes.io/version`. |
 
 Поля незалежні. Виправили шаблон, а застосунок не змінився: лише
@@ -64,7 +89,11 @@ helm template surveyservice charts/surveyservice -f envs/minikube/values.yaml
 | `image.registry` | Реєстр образів poll-api, vote-api, frontend; порожньо — локальні образи | `ghcr.io/natalieshostak6` |
 | `image.tag` | Тег, спільний для трьох сервісів; порожньо — `appVersion` | `""` (minikube: `1.0.0`) |
 | `image.pullPolicy` | Політика завантаження образів застосунку | `IfNotPresent` |
-| `progressDeadlineSeconds` | Строк rollout без прогресу для poll-api, vote-api, frontend; після нього Deployment `Degraded` | `600` (minikube: `90`) |
+| `progressDeadlineSeconds` | Строк rollout без прогресу для poll-api, vote-api, frontend; після нього Deployment (або Rollout) `Degraded` | `600` (minikube: `90`) |
+| `rollout.enabled` | Rollout (Argo Rollouts, canary) замість Deployment для poll-api, vote-api, frontend | `false` |
+| `rollout.replicas` | Репліки кожного з трьох сервісів під керуванням Rollout (замість `*.replicaCount`) | `4` |
+| `rollout.canary.maxSurge` / `.maxUnavailable` | Скільки подів понад `replicas` можна створити / скільки може бути недоступно на кроці | `1` / `0` |
+| `rollout.canary.steps` | Кроки canary: `setWeight`, `pause: {}` (ручна), `pause: {duration: …}` | 25 % → пауза → 50 % → 30 с → 75 % → 30 с |
 | `pollApi.replicaCount` | Кількість реплік poll-api | `1` (minikube: `2`) |
 | `pollApi.image.repository` | Репозиторій образу poll-api | `surveyservice-poll-api` |
 | `pollApi.service.port` | Порт Service poll-api (ClusterIP) | `3001` |
@@ -133,11 +162,13 @@ charts/surveyservice/
 │   └── nginx.conf                 конфіг nginx; проходить через tpl
 └── templates/
     ├── _helpers.tpl               імена, мітки, образи, значення Secret
+    ├── _*-pod.tpl                 шаблони подів poll-api, vote-api, frontend
     ├── NOTES.txt                  підказка після helm install (Argo CD її не показує)
     ├── configmap.yaml, secret.yaml, postgres-init-configmap.yaml
     ├── postgres-pvc.yaml, redis-pvc.yaml
     ├── *-service.yaml             Service для п'яти компонентів
     ├── *-deployment.yaml          Deployment для п'яти компонентів
+    ├── rollout.yaml               Rollout замість Deployment трьох сервісів (rollout.enabled)
     ├── ingress.yaml               (ingress.enabled)
     ├── hooks/db-migrate-job.yaml  хук pre-upgrade (hooks.dbMigrate.enabled)
     └── tests/test-app.yaml        тест для helm test

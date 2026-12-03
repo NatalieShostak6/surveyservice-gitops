@@ -48,6 +48,19 @@ spec:
       - CreateNamespace=true
       # Під час синхронізації не чіпати поля з ignoreDifferences
       - RespectIgnoreDifferences=true
+      # Лабораторна №6: при перемиканні rollout.enabled зайві Deployment
+      # (або Rollout) видаляються лише в кінці синхронізації, коли нові
+      # об'єкти вже Healthy: застосунок жодної миті не лишається без подів
+      - PruneLast=true
+    # Невдалу синхронізацію повторити через 10, 20, 40… с, а не чекати
+    # нового коміту. Напр., на чистому кластері CRD Rollout з'являється
+    # лише після того, як Argo CD встановить контролер Argo Rollouts
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
 
   # Argo CD рендерить чарт через helm template, де lookup не бачить кластера,
   # і чарт щоразу генерує для Secret новий випадковий пароль. Без цього
