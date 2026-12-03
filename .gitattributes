@@ -1,0 +1,3 @@
+# Усі текстові файли — з LF, незалежно від core.autocrlf на машині розробника.
+# Інакше на Windows скрипти scripts/*.sh і Dockerfile отримують CRLF і ламаються.
+* text=auto eol=lf

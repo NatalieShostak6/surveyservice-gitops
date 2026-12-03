@@ -1,0 +1,16 @@
+{{- /*
+Лабораторна №3: k8s/03-postgres-init-configmap.yaml.
+Схема БД для /docker-entrypoint-initdb.d. Береться з files/01-schema.sql —
+копії db/init/01-schema.sql, яку підтримує scripts/sync-schema-configmap.sh
+(.Files.Get бачить лише файли всередині чарта).
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres-init") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+data:
+  01-schema.sql: |
+    {{- .Files.Get "files/01-schema.sql" | nindent 4 }}

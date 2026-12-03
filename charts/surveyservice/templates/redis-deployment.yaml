@@ -1,0 +1,61 @@
+{{- /*
+Лабораторна №3: k8s/21-redis-deployment.yaml.
+Як і PostgreSQL: одна репліка (replicas не вказано — типово 1) через том
+ReadWriteOnce і стратегія Recreate.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "redis") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "surveyservice.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: redis
+  template:
+    metadata:
+      labels:
+        {{- include "surveyservice.labels" . | nindent 8 }}
+        app.kubernetes.io/component: redis
+    spec:
+      containers:
+        - name: redis
+          image: {{ printf "%s:%s" .Values.redis.image.repository (.Values.redis.image.tag | toString) | quote }}
+          imagePullPolicy: IfNotPresent
+          {{- /* appendonly yes — позначки голосування переживають перезапуск пода */}}
+          args: ["redis-server", "--appendonly", "yes", "--dir", "/data"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+      volumes:
+        - name: data
+          {{- if .Values.redis.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "surveyservice.componentName" (dict "root" . "component" "redis-data") }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

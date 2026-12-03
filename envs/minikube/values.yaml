@@ -1,0 +1,48 @@
+# Значення для локального кластера minikube.
+#
+# Це головний файл для змін через Git: змінили значення → commit → push,
+# і Argo CD сам приводить кластер до описаного тут стану.
+# Передається чарту поверх charts/surveyservice/values.yaml
+# (див. argocd-apps/surveyservice.yaml, поле helm.valueFiles).
+#
+# Паролів тут немає навмисно: Secret генерує сам чарт при першому
+# створенні в кластері (див. charts/surveyservice/templates/secret.yaml).
+
+# ── Версія застосунку ─────────────────────────────────────────────────────────
+# Тег образів poll-api, vote-api і frontend у ghcr.io/natalieshostak6,
+# спільний для трьох сервісів. Лише конкретна версія, не latest: за тегом
+# у Git завжди видно, що саме зараз розгорнуто, а відкат — це git revert.
+image:
+  tag: "1.0.0"
+
+# ── Кількість реплік ──────────────────────────────────────────────────────────
+pollApi:
+  replicaCount: 2
+
+voteApi:
+  replicaCount: 2
+
+frontend:
+  replicaCount: 2
+
+# Скільки секунд rollout може не просуватися, перш ніж Deployment стане
+# Degraded. Типові 600 с — задовго для демонстрації неіснуючого тегу:
+# 90 с вистачає, щоб завантажити справжній образ, і не доводиться чекати
+# 10 хвилин, поки Argo CD покаже Degraded.
+progressDeadlineSeconds: 90
+
+# ── Параметри застосунку (ConfigMap) ──────────────────────────────────────────
+config:
+  # Скільки секунд vote-api кешує результати опитування в Redis
+  resultsCacheSeconds: 5
+
+# Застосунок відкривають через NodePort: minikube service ... --url
+ingress:
+  enabled: false
+
+# Хук pre-upgrade з ЛР-4 під Argo CD стає PreSync і виконувався б ще до
+# створення бази, тому тут він вимкнений. Схему порожньої бази створює
+# сам образ postgres (ConfigMap postgres-init).
+hooks:
+  dbMigrate:
+    enabled: false

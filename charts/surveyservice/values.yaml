@@ -1,0 +1,176 @@
+# Значення чарта за замовчуванням.
+#
+# Тут лише типові значення чарта. Конкретне середовище описує окремий файл
+# у каталозі envs/ репозиторію (напр. envs/minikube/values.yaml): Argo CD
+# передає його чарту поверх цього файлу — див. argocd-apps/surveyservice.yaml.
+#
+# Таблиця всіх параметрів — у README.md поруч.
+
+# Перевизначення імен об'єктів. Типово всі імена будуються з імені релізу:
+#   <реліз>-surveyservice-<компонент>, напр. survey-surveyservice-poll-api.
+# Якщо ім'я релізу вже містить «surveyservice», воно не дублюється.
+nameOverride: ""
+fullnameOverride: ""
+
+# ── Образи застосунку ─────────────────────────────────────────────────────────
+# poll-api, vote-api і frontend збирає один пайплайн CI (лабораторна №2),
+# тому версія в них спільна: тег задається один раз на всі три сервіси.
+image:
+  # Реєстр, куди CI публікує образи. Порожньо — локальні образи
+  # (наприклад, завантажені в minikube через `minikube image load`).
+  registry: ghcr.io/natalieshostak6
+  # Порожнє значення — береться appVersion з Chart.yaml.
+  # Конкретний тег задає файл значень середовища (envs/<середовище>/values.yaml).
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Скільки секунд rollout Deployment сервісу застосунку може стояти без
+# прогресу (напр. под не може завантажити образ), перш ніж Kubernetes
+# позначить його невдалим: умова Progressing=False, ProgressDeadlineExceeded.
+# Саме за цією умовою Argo CD вважає Deployment, а з ним і застосунок,
+# Degraded. 600 — типове значення Kubernetes.
+progressDeadlineSeconds: 600
+
+# ── poll-api: керування опитуваннями ─────────────────────────────────────────
+pollApi:
+  replicaCount: 1
+  image:
+    repository: surveyservice-poll-api
+  service:
+    port: 3001
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+
+# ── vote-api: голосування й підрахунок ───────────────────────────────────────
+voteApi:
+  replicaCount: 1
+  image:
+    repository: surveyservice-vote-api
+  service:
+    port: 3002
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+
+# ── frontend: nginx зі статикою й проксі на обидва API ───────────────────────
+frontend:
+  replicaCount: 1
+  image:
+    repository: surveyservice-frontend
+  service:
+    # NodePort — щоб відкрити застосунок з хоста без Ingress
+    # (minikube service ... --url)
+    type: NodePort
+    port: 80
+    # Порожньо — порт вузла призначить Kubernetes. Фіксований порт
+    # (лабораторна №3 мала 30080) не дав би встановити чарт двічі в один
+    # кластер: NodePort спільний для всього кластера.
+    nodePort: ""
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# ── PostgreSQL ───────────────────────────────────────────────────────────────
+# Одна репліка й стратегія Recreate закладені в шаблоні: том ReadWriteOnce
+# монтується лише одним подом, тому кількість реплік не параметризується.
+postgres:
+  image:
+    repository: postgres
+    tag: "16-alpine"
+  service:
+    port: 5432
+  persistence:
+    # false — дані в emptyDir і зникають разом з подом
+    enabled: true
+    # Розмір не можна збільшити оновленням релізу: StorageClass standard
+    # у minikube не підтримує розширення томів
+    size: 1Gi
+    # Порожньо — StorageClass, позначений у кластері як default
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# ── Redis ────────────────────────────────────────────────────────────────────
+redis:
+  image:
+    repository: redis
+    tag: "7-alpine"
+  service:
+    port: 6379
+  persistence:
+    enabled: true
+    size: 512Mi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+# ── Параметри застосунку (ConfigMap) ─────────────────────────────────────────
+# Адреси PostgreSQL і Redis не задаються: шаблон будує їх з імен Service
+# цього ж релізу.
+config:
+  postgresDb: surveydb
+  postgresUser: survey
+  # Розмір пулу з'єднань до PostgreSQL на один под API
+  pgPoolMax: 5
+  # Скільки секунд vote-api кешує результати опитування в Redis
+  resultsCacheSeconds: 5
+  # Скільки секунд зберігається позначка «цей виборець уже голосував»
+  voteTtlSeconds: 2592000
+
+# ── Чутливі параметри (Secret) ───────────────────────────────────────────────
+# Реальні паролі у файлах значень НЕ зберігаються.
+# Порожнє значення: при першому встановленні шаблон генерує випадковий
+# рядок, а при оновленнях бере вже наявний з Secret у кластері (lookup) —
+# інакше пароль змінювався б на кожному upgrade і API втратили б доступ
+# до бази. Задати власне значення:
+#   helm install ... --set secrets.postgresPassword=$env:PG_PASSWORD
+# Пароль PostgreSQL застосовується лише при першій ініціалізації тому.
+secrets:
+  postgresPassword: ""
+  # Сіль для хешування ідентифікатора виборця. Зміна скидає всі позначки
+  # «уже голосував».
+  voteSalt: ""
+
+# ── Ingress ──────────────────────────────────────────────────────────────────
+# Потрібне доповнення: minikube addons enable ingress
+ingress:
+  enabled: false
+  className: nginx
+  host: surveyservice.local
+  annotations: {}
+
+# ── Хук і тест релізу (пункт 9b) ─────────────────────────────────────────────
+hooks:
+  # pre-upgrade Job: перед кожним оновленням застосовує схему БД
+  # (ідемпотентно) і записує ревізію в таблицю schema_migrations
+  dbMigrate:
+    enabled: true
+
+tests:
+  # Образ для `helm test`: з busybox беремо лише wget
+  image:
+    repository: busybox
+    tag: "1.37"

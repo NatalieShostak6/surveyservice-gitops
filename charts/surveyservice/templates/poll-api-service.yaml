@@ -1,0 +1,22 @@
+{{- /*
+Лабораторна №3: k8s/12-poll-api-service.yaml.
+ClusterIP: зовнішній трафік іде через frontend, який проксіює сюди /api/polls.
+Ім'я та порт цього Service потрапляють у nginx.conf (див. configmap.yaml).
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "poll-api") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: poll-api
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "surveyservice.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: poll-api
+  ports:
+    - name: http
+      port: {{ .Values.pollApi.service.port | int }}
+      targetPort: http
+      protocol: TCP

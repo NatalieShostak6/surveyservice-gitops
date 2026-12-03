@@ -1,0 +1,21 @@
+{{- /*
+Лабораторна №3: k8s/10-postgres-service.yaml.
+ClusterIP: база доступна лише сервісам усередині кластера.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "surveyservice.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: postgres
+      port: {{ .Values.postgres.service.port | int }}
+      targetPort: postgres
+      protocol: TCP

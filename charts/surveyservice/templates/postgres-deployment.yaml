@@ -1,0 +1,89 @@
+{{- /*
+Лабораторна №3: k8s/20-postgres-deployment.yaml.
+
+replicas свідомо не вказано: Kubernetes бере 1, і саме одна репліка тут
+обов'язкова — том ReadWriteOnce монтується лише одним подом, а дві копії
+PostgreSQL над одним каталогом даних пошкодили б базу. Тому параметр не
+винесено у values. Recreate — старий под звільняє том раніше, ніж стартує
+новий.
+*/ -}}
+{{- $cfg := include "surveyservice.configMapName" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "surveyservice.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: postgres
+  template:
+    metadata:
+      labels:
+        {{- include "surveyservice.labels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: {{ printf "%s:%s" .Values.postgres.image.repository (.Values.postgres.image.tag | toString) | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $cfg }}
+                  key: POSTGRES_DB
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $cfg }}
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "surveyservice.secretName" . }}
+                  key: POSTGRES_PASSWORD
+            {{- /* Підкаталог: у корені тому minikube є lost+found, і initdb відмовляється працювати */}}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
+      volumes:
+        - name: data
+          {{- if .Values.postgres.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres-data") }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: init
+          configMap:
+            name: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres-init") }}

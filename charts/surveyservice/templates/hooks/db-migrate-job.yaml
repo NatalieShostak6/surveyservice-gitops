@@ -1,0 +1,107 @@
+{{- /*
+Пункт 9b: хук pre-upgrade — міграція схеми БД перед оновленням релізу.
+
+Helm створює цей Job перед тим, як застосувати нові маніфести, і чекає на
+його завершення. Якщо Job впаде, оновлення зупиниться і поди зі старою
+версією працюватимуть далі.
+
+Job застосовує files/01-schema.sql (скрипт ідемпотентний: CREATE ... IF NOT
+EXISTS, ON CONFLICT DO NOTHING) і записує номер ревізії в таблицю
+schema_migrations — за нею видно, що хук справді виконувався:
+  SELECT * FROM schema_migrations;
+
+hook-delete-policy: Job видаляється після успіху (hook-succeeded) і перед
+наступним запуском (before-hook-creation). Хук-об'єкти не входять до
+релізу, тож без цього helm uninstall залишив би Job у namespace.
+
+При install хук не потрібен: порожню базу ініціалізує сам образ postgres
+зі схеми в ConfigMap postgres-init.
+
+Лабораторна №5: Argo CD перетворює pre-upgrade на свій хук PreSync, а той
+виконується перед КОЖНОЮ синхронізацією, зокрема першою, коли ще немає ні
+PostgreSQL, ні Secret з паролем. Job чекав би на базу до activeDeadlineSeconds,
+а синхронізація завершилася б помилкою. Тому в envs/minikube/values.yaml
+хук вимкнено (hooks.dbMigrate.enabled: false).
+*/ -}}
+{{- if .Values.hooks.dbMigrate.enabled }}
+{{- $tag := .Values.image.tag | default .Chart.AppVersion | toString }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "db-migrate") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migrate
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        {{- include "surveyservice.labels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migrate
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: db-migrate
+          image: {{ printf "%s:%s" .Values.postgres.image.repository (.Values.postgres.image.tag | toString) | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PGHOST
+              value: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres") | quote }}
+            - name: PGPORT
+              value: {{ .Values.postgres.service.port | int | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.config.postgresDb | quote }}
+            - name: PGUSER
+              value: {{ .Values.config.postgresUser | quote }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "surveyservice.secretName" . }}
+                  key: POSTGRES_PASSWORD
+            {{- /* Без NOTICE «already exists, skipping» на кожен CREATE ... IF NOT EXISTS */}}
+            - name: PGOPTIONS
+              value: "-c client_min_messages=warning"
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              echo "pre-upgrade: реліз {{ .Release.Name }}, ревізія {{ .Release.Revision }}, образи {{ $tag }}"
+              until pg_isready -q; do echo "чекаю на PostgreSQL..."; sleep 2; done
+              psql -v ON_ERROR_STOP=1 -q <<'SQL'
+              {{- .Files.Get "files/01-schema.sql" | nindent 14 }}
+              CREATE TABLE IF NOT EXISTS schema_migrations (
+                  revision      int PRIMARY KEY,
+                  chart_version text        NOT NULL,
+                  image_tag     text        NOT NULL,
+                  applied_at    timestamptz NOT NULL DEFAULT now()
+              );
+              INSERT INTO schema_migrations (revision, chart_version, image_tag)
+              VALUES ({{ .Release.Revision }}, {{ .Chart.Version | squote }}, {{ $tag | squote }})
+              ON CONFLICT (revision) DO UPDATE
+                SET chart_version = EXCLUDED.chart_version,
+                    image_tag     = EXCLUDED.image_tag,
+                    applied_at    = now();
+              SQL
+              psql -c "SELECT * FROM schema_migrations ORDER BY revision"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          {{- /* 70 — UID користувача postgres в образі postgres:alpine */}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

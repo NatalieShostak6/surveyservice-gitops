@@ -1,0 +1,22 @@
+{{- /*
+Лабораторна №3: k8s/05-redis-pvc.yaml.
+Пункт 4c: необов'язковий об'єкт — створюється лише з redis.persistence.enabled.
+*/ -}}
+{{- if .Values.redis.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "redis-data") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.redis.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.redis.persistence.size | quote }}
+{{- end }}

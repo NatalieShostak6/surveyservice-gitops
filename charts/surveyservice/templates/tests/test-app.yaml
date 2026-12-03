@@ -1,0 +1,62 @@
+{{- /*
+Пункт 9b: тест релізу, запуск:  helm test <реліз> -n <namespace> --logs
+
+Под проходить увесь шлях запиту так, як його проходить браузер:
+frontend (nginx) -> poll-api / vote-api -> PostgreSQL і Redis.
+busybox wget повертає ненульовий код на будь-яку відповідь 4xx/5xx або
+таймаут — тоді под завершується з помилкою і helm test показує FAILED.
+
+hook-delete-policy лише before-hook-creation: под лишається після тесту,
+щоб helm test --logs міг прочитати його журнал (з hook-succeeded Helm
+видаляє под раніше, і журналу не видно), і видаляється перед наступним
+запуском. Хук-об'єкти не входять до релізу, тому helm uninstall под тесту
+не видаляє — прибрати його:
+  kubectl delete pod -n <namespace> -l app.kubernetes.io/component=test
+*/ -}}
+{{- $frontend := include "surveyservice.componentName" (dict "root" . "component" "frontend") -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "test") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  restartPolicy: Never
+  containers:
+    - name: smoke
+      image: {{ printf "%s:%s" .Values.tests.image.repository (.Values.tests.image.tag | toString) | quote }}
+      imagePullPolicy: IfNotPresent
+      command: ["sh", "-c"]
+      args:
+        - |
+          set -e
+          base="http://{{ $frontend }}:{{ .Values.frontend.service.port }}"
+          check() {
+            printf '%-22s' "GET $1"
+            wget -q -T 5 -O /tmp/body "$base$1"
+            echo "OK  $(head -c 80 /tmp/body | sed 's/[^ -~].*//')"
+          }
+          check /healthz
+          check /api/health/poll
+          check /api/health/vote
+          check /api/polls
+          check /api/version/poll
+          check /api/version/vote
+          echo "Усі перевірки пройдено"
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        runAsNonRoot: true
+        runAsUser: 65534
+        capabilities:
+          drop: ["ALL"]

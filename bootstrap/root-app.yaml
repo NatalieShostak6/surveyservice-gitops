@@ -1,0 +1,38 @@
+# Кореневий Application (патерн App of Apps).
+#
+# Це ЄДИНИЙ об'єкт, який застосовують у кластер вручну, один раз:
+#   kubectl apply -n argocd -f bootstrap/root-app.yaml
+#
+# Він стежить за каталогом argocd-apps/ цього репозиторію і створює в
+# кластері всі Application, описані там. Далі все бере з Git сам Argo CD:
+# новий файл в argocd-apps/ — новий застосунок у кластері, видалений
+# файл — застосунок видаляється.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  # Видалення кореневого Application каскадно видаляє дочірні Application,
+  # а ті — свої об'єкти в кластері
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/NatalieShostak6/surveyservice-gitops.git
+    targetRevision: main
+    # Звичайні YAML-маніфести (об'єкти Application), без Helm
+    path: argocd-apps
+
+  # Дочірні Application — це об'єкти в namespace argocd
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      prune: true
+      # Ручні зміни дочірніх Application (напр. argocd app set) повертаються
+      # до стану з Git: налаштування застосунків теж живуть лише в Git
+      selfHeal: true

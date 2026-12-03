@@ -1,0 +1,29 @@
+# Helm-чарт застосунку SurveyService.
+#
+# Лабораторна №4: чарт створено в репозиторії застосунку (charts/surveyservice).
+# Лабораторна №5: чарт перенесено в цей репозиторій конфігурації, звідки його
+# розгортає Argo CD. 0.1.0 → 0.2.0: новий параметр progressDeadlineSeconds і
+# порожній image.tag за замовчуванням (тег задає файл значень середовища).
+#
+# version    — версія самого чарта (шаблонів і values). Змінюється щоразу,
+#              коли змінюється чарт, навіть якщо застосунок той самий.
+# appVersion — версія застосунку, який чарт розгортає за замовчуванням.
+#              Якщо image.tag порожній, береться саме вона. Детальніше —
+#              у README.md поруч.
+apiVersion: v2
+name: surveyservice
+description: >-
+  SurveyService — мікросервісний сервіс опитувань: poll-api, vote-api,
+  веб-інтерфейс на nginx, PostgreSQL і Redis.
+type: application
+version: 0.2.0
+appVersion: "1.0.0"
+# preStop з дією sleep (без shell в образі) з'явилася в Kubernetes 1.30
+kubeVersion: ">=1.30.0-0"
+keywords:
+  - survey
+  - polls
+  - devops-lab
+home: https://github.com/NatalieShostak6/SurveyService
+sources:
+  - https://github.com/NatalieShostak6/SurveyService

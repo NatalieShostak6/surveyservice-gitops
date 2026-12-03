@@ -1,0 +1,21 @@
+{{- /*
+Лабораторна №3: k8s/11-redis-service.yaml.
+ClusterIP: Redis доступний лише сервісам усередині кластера.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "redis") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "surveyservice.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+  ports:
+    - name: redis
+      port: {{ .Values.redis.service.port | int }}
+      targetPort: redis
+      protocol: TCP

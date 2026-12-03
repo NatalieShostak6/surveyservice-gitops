@@ -1,0 +1,35 @@
+{{- /*
+Лабораторна №3: k8s/30-ingress.yaml.
+Пункт 4c: необов'язковий об'єкт — створюється лише з ingress.enabled
+(dev — вимкнено, prod — увімкнено). Потрібне доповнення:
+  minikube addons enable ingress
+*/ -}}
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "surveyservice.fullname" . }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingress
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- /* Один маршрут на весь застосунок: розподіл між API робить nginx у поді frontend */}}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "surveyservice.componentName" (dict "root" . "component" "frontend") }}
+                port:
+                  name: http
+{{- end }}

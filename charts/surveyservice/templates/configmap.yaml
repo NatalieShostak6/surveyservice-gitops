@@ -1,0 +1,30 @@
+{{- /*
+Лабораторна №3: k8s/01-configmap.yaml.
+Нечутливі параметри застосунку. Адреси PostgreSQL і Redis будуються з імен
+Service цього релізу, тому два релізи в одному namespace не заважають
+один одному.
+
+Ключ nginx.conf — нове порівняно з лабораторною №3: образ frontend має
+вбудований конфіг з upstream poll-api:3001 і vote-api:3002, а в чарті
+Service мають імена з префіксом релізу. Конфіг монтується в под frontend
+поверх вбудованого (див. frontend-deployment.yaml).
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "surveyservice.configMapName" . }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: config
+data:
+  POSTGRES_HOST: {{ include "surveyservice.componentName" (dict "root" . "component" "postgres") | quote }}
+  POSTGRES_PORT: {{ .Values.postgres.service.port | int | quote }}
+  POSTGRES_DB: {{ .Values.config.postgresDb | quote }}
+  POSTGRES_USER: {{ .Values.config.postgresUser | quote }}
+  REDIS_URL: {{ printf "redis://%s:%d" (include "surveyservice.componentName" (dict "root" . "component" "redis")) (.Values.redis.service.port | int) | quote }}
+  {{- /* int64: інакше Helm виведе велике число як 2.592e+06 */}}
+  RESULTS_CACHE_SECONDS: {{ .Values.config.resultsCacheSeconds | int64 | quote }}
+  VOTE_TTL_SECONDS: {{ .Values.config.voteTtlSeconds | int64 | quote }}
+  PG_POOL_MAX: {{ .Values.config.pgPoolMax | int64 | quote }}
+  nginx.conf: |
+    {{- tpl (.Files.Get "files/nginx.conf") . | nindent 4 }}

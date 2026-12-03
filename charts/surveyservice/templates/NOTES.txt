@@ -1,0 +1,27 @@
+{{- $ns := .Release.Namespace -}}
+{{- $frontend := include "surveyservice.componentName" (dict "root" . "component" "frontend") -}}
+SurveyService розгорнуто.
+  Реліз:      {{ .Release.Name }} (ревізія {{ .Release.Revision }}), namespace {{ $ns }}
+  Образи:     {{ include "surveyservice.appImage" (dict "root" . "repository" "surveyservice-<сервіс>") }}
+  Репліки:    poll-api {{ .Values.pollApi.replicaCount }}, vote-api {{ .Values.voteApi.replicaCount }}, frontend {{ .Values.frontend.replicaCount }}
+  Ingress:    {{ if .Values.ingress.enabled }}увімкнено ({{ .Values.ingress.host }}){{ else }}вимкнено{{ end }}
+
+1. Дочекатися готовності подів:
+   kubectl get pods -n {{ $ns }} -l app.kubernetes.io/instance={{ .Release.Name }} -w
+
+2. Відкрити застосунок:
+{{- if eq .Values.frontend.service.type "NodePort" }}
+   через NodePort (minikube):
+     minikube service {{ $frontend }} -n {{ $ns }} --url
+{{- end }}
+{{- if .Values.ingress.enabled }}
+   через Ingress: http://{{ .Values.ingress.host }}
+     (minikube addons enable ingress; на Windows — запущений minikube tunnel
+      і рядок "127.0.0.1 {{ .Values.ingress.host }}" у C:\Windows\System32\drivers\etc\hosts)
+{{- end }}
+   будь-де, через port-forward:
+     kubectl port-forward -n {{ $ns }} svc/{{ $frontend }} 8080:{{ .Values.frontend.service.port }}
+     і відкрити http://localhost:8080
+
+3. Перевірити роботу релізу:
+   helm test {{ .Release.Name }} -n {{ $ns }}

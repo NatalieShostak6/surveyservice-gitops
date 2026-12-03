@@ -1,0 +1,26 @@
+{{- /*
+Лабораторна №3: k8s/14-frontend-service.yaml.
+Єдина точка входу застосунку. Тип і порт задаються у values
+(frontend.service). Для NodePort порт вузла типово призначає Kubernetes:
+фіксований 30080 з лабораторної №3 не дав би встановити чарт двічі.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "surveyservice.componentName" (dict "root" . "component" "frontend") }}
+  labels:
+    {{- include "surveyservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  type: {{ .Values.frontend.service.type }}
+  selector:
+    {{- include "surveyservice.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+  ports:
+    - name: http
+      port: {{ .Values.frontend.service.port | int }}
+      targetPort: http
+      protocol: TCP
+      {{- if and (eq .Values.frontend.service.type "NodePort") .Values.frontend.service.nodePort }}
+      nodePort: {{ .Values.frontend.service.nodePort | int }}
+      {{- end }}

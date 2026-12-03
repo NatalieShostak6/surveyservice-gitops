@@ -1,0 +1,62 @@
+# Application застосунку SurveyService: Helm-чарт з цього ж репозиторію
+# з файлом значень для minikube.
+#
+# Вручну цей файл не застосовується: його створює в кластері кореневий
+# Application (bootstrap/root-app.yaml), який стежить за каталогом
+# argocd-apps/. Тому змінювати налаштування цього Application
+# (selfHeal, тег гілки тощо) теж треба комітом у Git.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: surveyservice
+  namespace: argocd
+  # Видалення Application видаляє й усі створені ним об'єкти в кластері
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/NatalieShostak6/surveyservice-gitops.git
+    targetRevision: main
+    path: charts/surveyservice
+    helm:
+      # Ім'я релізу «surveyservice» вже містить ім'я чарта, тому об'єкти
+      # називаються surveyservice-poll-api, surveyservice-postgres тощо
+      releaseName: surveyservice
+      # Шлях відносно каталогу чарта (path), у межах цього репозиторію
+      valueFiles:
+        - ../../envs/minikube/values.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: surveyservice
+
+  syncPolicy:
+    # Автоматична синхронізація: новий коміт у main → Argo CD сам
+    # застосовує зміни, без argocd app sync
+    automated:
+      # Об'єкти, яких більше немає в Git, видаляються з кластера
+      prune: true
+      # false: ручну зміну в кластері (kubectl scale/edit) Argo CD лише
+      # показує як OutOfSync. true: одразу повертає значення з Git.
+      selfHeal: false
+    syncOptions:
+      # Namespace surveyservice створює сам Argo CD
+      - CreateNamespace=true
+      # Під час синхронізації не чіпати поля з ignoreDifferences
+      - RespectIgnoreDifferences=true
+
+  # Argo CD рендерить чарт через helm template, де lookup не бачить кластера,
+  # і чарт щоразу генерує для Secret новий випадковий пароль. Без цього
+  # Secret вічно був би OutOfSync, а синхронізація перезаписала б пароль,
+  # з яким уже ініціалізовано базу. Значення лишаються ті, що згенеровано
+  # при першому створенні Secret.
+  ignoreDifferences:
+    - kind: Secret
+      name: surveyservice-secret
+      jsonPointers:
+        - /data
+
+  # Скільки попередніх синхронізацій зберігати в argocd app history
+  revisionHistoryLimit: 10
