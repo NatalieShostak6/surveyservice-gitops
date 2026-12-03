@@ -1,0 +1,16 @@
+# Як часто Argo CD перевіряє Git на нові коміти.
+#
+# Типово — раз на 120 с плюс випадкова затримка до 60 с, і repo-server
+# стільки ж кешує, на який коміт вказує гілка main. Від push до початку
+# синхронізації минає 3–5 хвилин: для локального кластера й демонстрації
+# забагато. Застосовується один раз, одразу після встановлення Argo CD:
+#
+#   kubectl patch configmap argocd-cm -n argocd --patch-file bootstrap/argocd-cm-patch.yaml
+#   kubectl rollout restart statefulset/argocd-application-controller deployment/argocd-repo-server -n argocd
+#
+# Значення читаються лише під час старту, звідси перезапуск. У справжньому
+# середовищі замість частого опитування налаштовують webhook з GitHub,
+# але до локального minikube GitHub не достукається.
+data:
+  timeout.reconciliation: 30s
+  timeout.reconciliation.jitter: 10s
