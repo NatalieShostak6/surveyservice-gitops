@@ -17,7 +17,7 @@ image:
 
 # ── Кількість реплік ──────────────────────────────────────────────────────────
 pollApi:
-  replicaCount: 2
+  replicaCount: 3
 
 voteApi:
   replicaCount: 2
