@@ -20,7 +20,7 @@ image:
 # стратегією canary, по 4 репліки; false — звичайні Deployment (нижче).
 # Кроки canary: charts/surveyservice/values.yaml, розділ rollout.
 rollout:
-  enabled: false
+  enabled: true
 
 # ── Кількість реплік (для Deployment, тобто поки rollout.enabled: false) ─────
 pollApi:
