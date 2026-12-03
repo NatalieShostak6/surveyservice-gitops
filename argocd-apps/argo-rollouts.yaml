@@ -1,0 +1,56 @@
+# Контролер Argo Rollouts (лабораторна №6): офіційний Helm-чарт argo-rollouts
+# з репозиторію argo-helm, закріплений за версією.
+#
+# Встановлюється так само, як застосунок: файл лежить в argocd-apps/, і
+# кореневий Application (bootstrap/root-app.yaml) створює з нього цей
+# Application. Ні helm install, ні kubectl apply вручну. Оновити
+# контролер — змінити targetRevision і зробити коміт.
+#
+# Чарт ставить CRD (Rollout, AnalysisTemplate, AnalysisRun, Experiment, …),
+# контролер, що виконує кроки canary, і дашборд Rollouts.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argo-rollouts
+  namespace: argocd
+  # Видалення Application видаляє й усі встановлені ним об'єкти
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io/foreground
+spec:
+  project: default
+
+  source:
+    # Не Git, а Helm-репозиторій: тоді замість path — chart і версія чарта
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    # Версія чарта 2.43.12 = контролер Argo Rollouts v1.10.2. Плагін
+    # kubectl argo rollouts — тієї ж версії v1.10.2
+    targetRevision: 2.43.12
+    helm:
+      releaseName: argo-rollouts
+      # Значення прямо тут, у Git: окремий файл values для чужого чарта
+      # з Helm-репозиторію потребував би другого джерела (sources)
+      valuesObject:
+        controller:
+          # Типово 2 (одна активна + резерв з leader election).
+          # Для одновузлового minikube вистачає однієї
+          replicas: 1
+        dashboard:
+          # Веб-дашборд Rollouts у кластері:
+          # kubectl port-forward svc/argo-rollouts-dashboard -n argo-rollouts 3100:3100
+          enabled: true
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo-rollouts
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # CRD Argo Rollouts великі (до 240 КБ): при звичайному apply їхня
+      # копія в анотації last-applied-configuration перевищує ліміт 256 КБ.
+      # Server-side apply цієї анотації не створює
+      - ServerSideApply=true
